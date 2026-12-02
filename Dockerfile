@@ -21,8 +21,10 @@ FROM eclipse-temurin:25-alpine
 # update Alpine packages to patch CVE-2026-25646 (libpng)
 RUN apk update && apk upgrade --no-cache
 
-RUN addgroup -S bytebin && adduser -S -G bytebin bytebin
-USER bytebin
+# Fixed IDs: the gitops Deployment sets runAsUser/runAsGroup to these values.
+# Letting adduser pick broke when a base-image update gave uid 100 to klogd.
+RUN addgroup -S -g 10001 bytebin && adduser -S -u 10001 -G bytebin bytebin
+USER 10001:10001
 
 # copy app from build stage
 WORKDIR /opt/bytebin
