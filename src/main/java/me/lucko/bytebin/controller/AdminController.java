@@ -17,16 +17,12 @@ import me.lucko.bytebin.service.ContentService;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyFactory;
 import java.security.PublicKey;
-import java.security.Signature;
-import java.security.spec.RSAPublicKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -336,17 +332,15 @@ public class AdminController {
                 throw new StatusCodeException(StatusCode.UNAUTHORIZED, "Unknown signing key");
             }
 
-            String javaAlg = switch (alg) {
-                case "RS256" -> "SHA256withRSA";
-                case "RS384" -> "SHA384withRSA";
-                case "RS512" -> "SHA512withRSA";
-                default -> throw new StatusCodeException(StatusCode.UNAUTHORIZED, "Unsupported algorithm: " + alg);
-            };
-
-            Signature sig = Signature.getInstance(javaAlg);
-            sig.initVerify(publicKey);
-            sig.update((parts[0] + "." + parts[1]).getBytes(StandardCharsets.UTF_8));
-            if (!sig.verify(decoder.decode(padBase64(parts[2])))) {
+            boolean signatureValid;
+            try {
+                signatureValid = JwtSignatures.verify(alg, publicKey,
+                        (parts[0] + "." + parts[1]).getBytes(StandardCharsets.UTF_8),
+                        decoder.decode(padBase64(parts[2])));
+            } catch (IllegalArgumentException e) {
+                throw new StatusCodeException(StatusCode.UNAUTHORIZED, e.getMessage());
+            }
+            if (!signatureValid) {
                 throw new StatusCodeException(StatusCode.UNAUTHORIZED, "Invalid token signature");
             }
 
@@ -436,23 +430,7 @@ public class AdminController {
 
         JsonArray keysArray = parsed.getAsJsonObject().getAsJsonArray("keys");
 
-        Map<String, PublicKey> keyMap = new HashMap<>();
-        KeyFactory keyFactory = KeyFactory.getInstance("RSA");
-        Base64.Decoder decoder = Base64.getUrlDecoder();
-
-        for (JsonElement elem : keysArray) {
-            JsonObject key = elem.getAsJsonObject();
-            String kty = key.has("kty") ? key.get("kty").getAsString() : "";
-            String use = key.has("use") ? key.get("use").getAsString() : "sig";
-            if (!"RSA".equals(kty) || !"sig".equals(use)) continue;
-
-            String keyKid = key.has("kid") ? key.get("kid").getAsString() : "default";
-            BigInteger n = new BigInteger(1, decoder.decode(key.get("n").getAsString()));
-            BigInteger e = new BigInteger(1, decoder.decode(key.get("e").getAsString()));
-            keyMap.put(keyKid, keyFactory.generatePublic(new RSAPublicKeySpec(n, e)));
-            LOGGER.debug("[ADMIN] Loaded RSA signing key kid={}", keyKid);
-        }
-
+        Map<String, PublicKey> keyMap = JwtSignatures.parseKeys(keysArray);
         LOGGER.info("[ADMIN] Loaded {} JWKS key(s)", keyMap.size());
         return keyMap;
     }
